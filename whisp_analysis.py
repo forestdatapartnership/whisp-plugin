@@ -854,68 +854,101 @@ class LayerSelectionDialog(QDialog):
         # and keeps the main dialog open after the warning.
         input_layer = self.inputCombo.currentData()
         output_file = self.newFileLineEdit.text().strip()
-        if input_layer and output_file and hasattr(input_layer, "source"):
-            try:
-                input_source_path = input_layer.source().split("|")[0] if input_layer.source() else ""
-                input_name = os.path.basename(input_source_path).lower() if input_source_path else ""
+        if not input_layer or not output_file:
+            QMessageBox.warning(self, "Invalid selection", "Please select an input layer and enter an output file name.")
+            return
 
-                candidate_output_file = output_file
-                if not os.path.isabs(candidate_output_file):
-                    input_dir = os.path.dirname(input_source_path) if input_source_path else ""
-                    candidate_output_file = os.path.join(input_dir, candidate_output_file)
-                if not candidate_output_file.lower().endswith(".geojson"):
-                    candidate_output_file += ".geojson"
-
-                output_name = os.path.basename(candidate_output_file).lower()
-
-                if input_name and output_name and input_name == output_name:
-                    msg_box = QMessageBox(self)
-                    msg_box.setIcon(QMessageBox.Warning)
-                    msg_box.setWindowTitle("Invalid output file name")
-                    msg_box.setText(
-                        "The input and output file cannot have the same name.\n\n"
-                        "Please choose a different output file name."
+        try:
+            # Resolve the path while the original input layer is still available.
+            # The analysis later replaces that layer with a memory layer.
+            input_source_path = input_layer.source().split("|")[0] if input_layer.source() else ""
+            candidate_output_file = output_file
+            if not os.path.isabs(candidate_output_file):
+                # A memory or database layer has no reliable input directory.
+                if not input_source_path or not os.path.isfile(input_source_path):
+                    QMessageBox.warning(
+                        self, "Output directory required",
+                        "Please use Browse to specify an output file location.\n\n"
+                        "The selected input layer does not have a local file directory."
                     )
-                    msg_box.setStandardButtons(QMessageBox.Ok)
-                    msg_box.exec_()
                     return
+                if os.path.splitdrive(candidate_output_file)[0]:
+                    QMessageBox.warning(self, "Invalid output file name", "Please specify a complete output file path.")
+                    return
+                input_dir = os.path.dirname(os.path.abspath(input_source_path))
+                candidate_output_file = os.path.join(input_dir, candidate_output_file)
 
-                # If the desired output file is already loaded in QGIS, do not
-                # proceed. On Windows, QGIS/OGR can lock loaded files and block
-                # the final temp-file replacement step. Keep the main dialog open
-                # so the user can remove the layer or choose another output file.
-                candidate_output_path = os.path.normcase(os.path.abspath(candidate_output_file))
-                for layer in QgsProject.instance().mapLayers().values():
-                    try:
-                        layer_source = layer.source().split("|")[0] if hasattr(layer, "source") else ""
-                        if not layer_source:
-                            continue
-                        layer_path = os.path.normcase(os.path.abspath(layer_source))
-                        if layer_path == candidate_output_path:
-                            msg_box = QMessageBox(self)
-                            msg_box.setIcon(QMessageBox.Warning)
-                            msg_box.setWindowTitle("Output file is open in QGIS")
-                            msg_box.setText(
-                                "The output file is open in QGIS.\n"
-                                "Please remove the layer from QGIS or create a different output file before proceeding."
-                            )
-                            msg_box.setStandardButtons(QMessageBox.Ok)
-                            msg_box.exec_()
-                            return
-                    except Exception as e:
-                        QgsMessageLog.logMessage(
-                            f"Could not inspect loaded layer while checking output path: {e}",
-                            "WhispAnalysis",
-                            Qgis.Warning
-                        )
-
-            except Exception as e:
-                QgsMessageLog.logMessage(
-                    f"Could not compare input and output file names: {e}",
-                    "WhispAnalysis",
-                    Qgis.Warning
+            if os.path.basename(candidate_output_file) in ("", ".", "..") or os.path.isdir(candidate_output_file):
+                QMessageBox.warning(self, "Invalid output file name", "Please specify an output file name, not a directory.")
+                return
+            if not candidate_output_file.lower().endswith(".geojson"):
+                candidate_output_file += ".geojson"
+            candidate_output_file = os.path.abspath(candidate_output_file)
+            output_dir = os.path.dirname(candidate_output_file)
+            if not os.path.isdir(output_dir) or not os.access(output_dir, os.W_OK):
+                QMessageBox.warning(
+                    self, "Invalid output directory",
+                    "The output directory does not exist or is not writable.\n\n"
+                    "Please select a different output location."
                 )
-        
+                return
+            if os.path.isdir(candidate_output_file):
+                QMessageBox.warning(self, "Invalid output file name", "Please specify an output file name, not a directory.")
+                return
+
+            input_name = os.path.basename(input_source_path).lower() if input_source_path else ""
+            output_name = os.path.basename(candidate_output_file).lower()
+
+            if input_name and output_name and input_name == output_name:
+                msg_box = QMessageBox(self)
+                msg_box.setIcon(QMessageBox.Warning)
+                msg_box.setWindowTitle("Invalid output file name")
+                msg_box.setText(
+                    "The input and output file cannot have the same name.\n\n"
+                    "Please choose a different output file name."
+                )
+                msg_box.setStandardButtons(QMessageBox.Ok)
+                msg_box.exec_()
+                return
+
+            # If the desired output file is already loaded in QGIS, do not
+            # proceed. On Windows, QGIS/OGR can lock loaded files and block
+            # the final temp-file replacement step. Keep the main dialog open
+            # so the user can remove the layer or choose another output file.
+            candidate_output_path = os.path.normcase(os.path.abspath(candidate_output_file))
+            for layer in QgsProject.instance().mapLayers().values():
+                try:
+                    layer_source = layer.source().split("|")[0] if hasattr(layer, "source") else ""
+                    if not layer_source:
+                        continue
+                    layer_path = os.path.normcase(os.path.abspath(layer_source))
+                    if layer_path == candidate_output_path:
+                        msg_box = QMessageBox(self)
+                        msg_box.setIcon(QMessageBox.Warning)
+                        msg_box.setWindowTitle("Output file is open in QGIS")
+                        msg_box.setText(
+                            "The output file is open in QGIS.\n"
+                            "Please remove the layer from QGIS or create a different output file before proceeding."
+                        )
+                        msg_box.setStandardButtons(QMessageBox.Ok)
+                        msg_box.exec_()
+                        return
+                except Exception as e:
+                    QgsMessageLog.logMessage(
+                        f"Could not inspect loaded layer while checking output path: {e}",
+                        "WhispAnalysis",
+                        Qgis.Warning
+                    )
+
+        except Exception as e:
+            QgsMessageLog.logMessage(
+                f"Could not validate output file path: {e}",
+                "WhispAnalysis",
+                Qgis.Warning
+            )
+            QMessageBox.warning(self, "Invalid output file name", "Please select a valid output file location using Browse.")
+            return
+    
         # 0) Abort on mixed GeoJSON geometry types right away
         input_layer = self.inputCombo.currentData()
         if input_layer and hasattr(input_layer, "providerType") and input_layer.providerType() == "ogr":
@@ -1012,7 +1045,9 @@ class LayerSelectionDialog(QDialog):
                         return
                     break
 
-        # If all checks pass, accept normally.
+        # Retain exactly the path that passed the checks above. Do not resolve
+        # it again from the prepared (possibly in-memory) input layer.
+        self.newFileLineEdit.setText(candidate_output_file)
         super().accept()
 
 
@@ -1203,6 +1238,23 @@ class WhispWorker(QObject):
             time.sleep(min(0.2, end_time - time.time()))
         return not self.cancelled
 
+    def _emit_queue_progress(self, data):
+        """Show queue position when provided, without treating it as progress."""
+        messages = data.get("processStatusMessages", []) if isinstance(data, dict) else []
+        if isinstance(messages, str):
+            messages = [messages]
+        if not isinstance(messages, list):
+            messages = []
+
+        message = "Analysis queued, waiting for available worker..."
+        for item in reversed(messages):
+            if isinstance(item, str):
+                match = re.search(r"Position\s+(\d+)\s+in queue", item, re.IGNORECASE)
+                if match:
+                    message += f" Position {match.group(1)} in queue."
+                    break
+        self.progress.emit(message)
+
     def run(self):
         if self.cancelled:
             self._finish_cancelled()
@@ -1243,7 +1295,7 @@ class WhispWorker(QObject):
                 self._finish_cancelled()
                 return
 
-            if response.status_code != 200:
+            if response.status_code not in (200, 202):
                 error_msg = f"Error {response.status_code}: {response.text}"
                 self.progress.emit(error_msg)
                 self.finished.emit({"error": error_msg})
@@ -1261,20 +1313,42 @@ class WhispWorker(QObject):
 
             # --- Async path: we got a token and need to poll /api/status/{token} ---
             token = None
-            if code == "analysis_processing" and isinstance(data, dict):
+            pending_codes = ("analysis_processing", "analysis_queued")
+            if code in pending_codes and isinstance(data, dict):
                 token = data.get("token")
+
+            # A pending response must have a token. Never treat it as completed.
+            if (code in pending_codes or response.status_code == 202) and not token:
+                error_msg = "Whisp accepted the analysis but returned no usable tracking token."
+                self.progress.emit(error_msg)
+                self.finished.emit({"error": error_msg})
+                return
 
             if token:
                 # Either use statusUrl from API or fall back to /api/status/{token}
                 status_path = data.get("statusUrl") or f"/api/status/{token}"
                 status_url = f"https://whisp.openforis.org{status_path}"
 
-                max_attempts = 100       # up to ~5 minutes with interval_seconds=3
+                max_attempts = 100       # Preserve the existing processing poll budget.
                 interval_seconds = 3
+                max_queue_seconds = 30 * 60
+                processing_attempts = 0
+                queued = code == "analysis_queued"
+                queue_deadline = time.monotonic() + max_queue_seconds if queued else None
+                if queued:
+                    self._emit_queue_progress(data)
 
-                for attempt in range(max_attempts):
+                while processing_attempts < max_attempts:
                     if self.cancelled:
                         self._finish_cancelled()
+                        return
+                    if queued and time.monotonic() >= queue_deadline:
+                        error_msg = (
+                            "Timed out waiting for an available Whisp worker (30 minutes). "
+                            "The analysis may still be queued on the server."
+                        )
+                        self.progress.emit(error_msg)
+                        self.finished.emit({"error": error_msg})
                         return
 
                     # Poll the status endpoint silently. User-facing progress is emitted
@@ -1287,6 +1361,8 @@ class WhispWorker(QObject):
 
                     # Handle rate limiting gracefully
                     if status_resp.status_code == 429:
+                        if not queued:
+                            processing_attempts += 1
                         # Try to honor Retry-After if provided by the API
                         retry_after_header = status_resp.headers.get("Retry-After")
                         try:
@@ -1311,7 +1387,7 @@ class WhispWorker(QObject):
                         # Don't treat 429 as a hard failure; just continue to next attempt
                         continue
 
-                    if status_resp.status_code != 200:
+                    if status_resp.status_code not in (200, 202):
                         error_msg = (
                             f"Error {status_resp.status_code} while polling status: "
                             f"{status_resp.text}"
@@ -1334,6 +1410,26 @@ class WhispWorker(QObject):
                         "WhispAnalysis",
                         Qgis.Info,
                     )
+
+                    # Queued responses must not consume the processing budget or
+                    # trigger percentage/final-saving updates, even if they contain
+                    # stale progress fields.
+                    if status_code == "analysis_queued":
+                        if not queued:
+                            queued = True
+                            queue_deadline = time.monotonic() + max_queue_seconds
+                        self._emit_queue_progress(status_json.get("data", {}))
+                        if not self._sleep_with_cancel(interval_seconds):
+                            self._finish_cancelled()
+                            return
+                        continue
+
+                    if queued:
+                        queued = False
+                        queue_deadline = None
+                        if status_code == "analysis_processing":
+                            self.progress.emit("Analysis in progress...")
+                    processing_attempts += 1
 
                     # --- Real progress reporting from Whisp status response ---
                     # The Whisp web UI shows messages such as:
@@ -2510,13 +2606,7 @@ class whisp_analysis:
                         action.setEnabled(True)
                     return
 
-            # Process the output file name
-            if not os.path.isabs(output_file):
-                input_source = input_layer.source()
-                input_dir = os.path.dirname(input_source) if input_source else ""
-                output_file = os.path.join(input_dir, output_file)
-            if not output_file.lower().endswith(".geojson"):
-                output_file += ".geojson"
+            # output_file is already absolute and validated by LayerSelectionDialog.
 
             # Write to a temporary sibling file first. The user-selected final
             # file is only replaced after the full analysis and result writing
@@ -2684,6 +2774,23 @@ class whisp_analysis:
 
                 append_progress_message(clean_message)
 
+                if clean_message.startswith("Analysis queued"):
+                    if getattr(self, "_analysis_dot_base_text", "") != "Analysis queued":
+                        # Queue waiting has no meaningful percentage. Reset the
+                        # progress animation if the server re-queues a running job.
+                        self.progress_animation_timer.stop()
+                        self.final_phase_timer.stop()
+                        self.real_progress_started = False
+                        self.latest_real_percent = 0
+                        self.target_progress_value = 0
+                        self.final_phase_started = False
+                        self.final_phase_start_time = None
+                        progress_bar.setRange(0, 0)
+                    match = re.search(r"Position\s+(\d+)\s+in queue", clean_message, re.IGNORECASE)
+                    suffix = f" (Position {match.group(1)} in queue)" if match else ""
+                    start_analysis_dots("Analysis queued", suffix=suffix)
+                    return
+
                 if clean_message.startswith("Progress:"):
                     match = re.search(r"Progress:\s*(\d+)\s*/\s*(\d+)\s*batches", clean_message)
                     if match:
@@ -2710,7 +2817,8 @@ class whisp_analysis:
 
                 if clean_message.startswith("Analysis in progress"):
                     if not getattr(self, "final_phase_started", False):
-                        start_analysis_dots("Analysis in progress", suffix=getattr(self, "_analysis_dot_suffix", ""))
+                        suffix = "" if getattr(self, "_analysis_dot_base_text", "") == "Analysis queued" else getattr(self, "_analysis_dot_suffix", "")
+                        start_analysis_dots("Analysis in progress", suffix=suffix)
                     return
 
                 if clean_message.startswith("Whisp Analysis completed successfully"):

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2 — 2026-12-15
+
+- Handle HTTP 202 and `analysis_queued` responses from the Whisp API.
+- Show the queue position when available and keep the progress bar indeterminate until analysis progress is reported.
+- Allow up to 30 minutes per queue wait without consuming the existing processing poll budget.
+- Lower the minimum QGIS version to 3.22, following successful testing on QGIS 3.22.
+- Update the plugin description in metadata.
+- Update the plugin logo.
+- Fix output path resolution when a filename is entered without browsing.
+
 ## 2026-05-29
 ### Added
 
@@ -86,7 +96,6 @@
   - Long loops now periodically process Qt events during reprojection, geometry preparation, request building, and result writing.
 
 ### Removed
-- Removed residual files and directories from PluginMaker.
 
 - Removed the older simulated progress approach based on estimated feature count/area.
   - Replaced with indeterminate progress plus real Whisp API progress when available.
