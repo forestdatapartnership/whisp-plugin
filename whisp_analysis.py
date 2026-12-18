@@ -51,10 +51,11 @@ def is_connected(url="https://whisp.openforis.org", timeout=5):
         return False
 
 
-import subprocess
-import sys
 import os
-import requests
+try:
+    import requests
+except ImportError:
+    requests = None
 import re
 import json
 import tempfile
@@ -341,16 +342,6 @@ ISO2_CODE_TO_NAME = {
 ISO2_COUNTRY_CODES = sorted(ISO2_CODE_TO_NAME.keys())
 
 
-
-def check_and_install(package):
-    #Check if a package is installed, and install it if not
-    try:
-        __import__(package)
-    except ImportError:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", package])
-
-# Ensure required packages are installed
-check_and_install("requests")
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QLabel, QRadioButton, QApplication,
@@ -1465,8 +1456,11 @@ class WhispWorker(QObject):
                             # a real percentage or a real Progress: ... message.
                             if percent > 0 or latest_progress_message:
                                 self.progress_percent.emit(percent)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            QgsMessageLog.logMessage(
+                                "Unable to update API progress percentage: " + type(exc).__name__,
+                                "WhispAnalysis", Qgis.Warning, False
+                            )
 
                     if latest_progress_message:
                         self.progress.emit(latest_progress_message)
@@ -1636,11 +1630,39 @@ class whisp_analysis:
         QGIS can load the plugin silently; API key / Terms prompts only appear here.
 
         Flow:
-        1. Ask for API key if none is stored.
-        2. Show the initialization dialog and validate/fetch Whisp columns.
-        3. Show Terms of Service acknowledgement.
-        4. Open the main Whisp dialog.
+        1. Check that the requests dependency is available.
+        2. Ask for API key if none is stored.
+        3. Show the initialization dialog and validate/fetch Whisp columns.
+        4. Show Terms of Service acknowledgement.
+        5. Open the main Whisp dialog.
         """
+        if requests is None:
+            QMessageBox.warning(
+                self.iface.mainWindow(),
+                "Missing Python Dependency",
+                "Whisp requires the Python package 'requests', which is missing "
+                "or could not be loaded in your QGIS Python environment.\n\n"
+                "To install it:\n\n"
+                "Windows:\n"
+                "Open the OSGeo4W Shell associated with your QGIS installation "
+                "from the Windows Start menu and run:\n"
+                "python -m pip install requests\n\n"
+                "Linux (Ubuntu/Debian, system-installed QGIS):\n"
+                "Open a terminal and run:\n"
+                "sudo apt install python3-requests\n\n"
+                "macOS or other installations:\n"
+                "Install 'requests' in the Python environment used by QGIS. "
+                "Consult the instructions for your QGIS installation or contact "
+                "your system administrator if necessary.\n\n"
+                "Enter the installation commands in the appropriate system shell, "
+                "not the QGIS Python Console. After installation, restart QGIS "
+                "and open Whisp again.\n\n"
+                "You can verify the installation in the QGIS Python Console "
+                "(Plugins > Python Console) by entering:\n"
+                "import requests"
+            )
+            return
+
         if not self.ensure_api_key():
             return
 
@@ -1721,13 +1743,19 @@ class whisp_analysis:
 
             try:
                 worker.cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                QgsMessageLog.logMessage(
+                    "Initialization cancellation: could not cancel worker: " + type(exc).__name__,
+                    "WhispAnalysis", Qgis.Warning, False
+                )
 
             try:
                 thread.requestInterruption()
-            except Exception:
-                pass
+            except Exception as exc:
+                QgsMessageLog.logMessage(
+                    "Initialization cancellation: could not interrupt thread: " + type(exc).__name__,
+                    "WhispAnalysis", Qgis.Warning, False
+                )
 
             init_dialog.reject()
 
@@ -1741,15 +1769,24 @@ class whisp_analysis:
                 self.init_cancelled = True
                 try:
                     worker.cancel()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    QgsMessageLog.logMessage(
+                        "Initialization dialog closed: could not cancel worker: " + type(exc).__name__,
+                        "WhispAnalysis", Qgis.Warning, False
+                    )
                 try:
                     thread.requestInterruption()
-                except RuntimeError:
+                except RuntimeError as exc:
                     # The wrapped C++ QThread may already have been deleted.
-                    pass
-                except Exception:
-                    pass
+                    QgsMessageLog.logMessage(
+                        "Initialization dialog closed: thread interruption unavailable: " + type(exc).__name__,
+                        "WhispAnalysis", Qgis.Info, False
+                    )
+                except Exception as exc:
+                    QgsMessageLog.logMessage(
+                        "Initialization dialog closed: could not interrupt thread: " + type(exc).__name__,
+                        "WhispAnalysis", Qgis.Warning, False
+                    )
 
         init_dialog.finished.connect(on_dialog_finished)
 
@@ -1758,9 +1795,12 @@ class whisp_analysis:
                 return
             try:
                 init_dialog.label.setText(msg)
-            except RuntimeError:
+            except RuntimeError as exc:
                 # Dialog may already have been closed.
-                pass
+                QgsMessageLog.logMessage(
+                    "Initialization progress update unavailable; dialog may be closed: " + type(exc).__name__,
+                    "WhispAnalysis", Qgis.Info, False
+                )
 
         def on_worker_finished(result):
             timer.stop()
@@ -1768,8 +1808,11 @@ class whisp_analysis:
             if getattr(self, "init_cancelled", False) or result.get("cancelled"):
                 try:
                     init_dialog.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    QgsMessageLog.logMessage(
+                        "Cancelled initialization worker: could not close dialog: " + type(exc).__name__,
+                        "WhispAnalysis", Qgis.Warning, False
+                    )
                 return
 
             # Only show 100% after successful initialization response.
@@ -1804,8 +1847,11 @@ class whisp_analysis:
         if getattr(self, "init_cancelled", False) or result.get("cancelled"):
             try:
                 init_dialog.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                QgsMessageLog.logMessage(
+                    "Cancelled initialization: could not close dialog: " + type(exc).__name__,
+                    "WhispAnalysis", Qgis.Warning, False
+                )
             return
 
         # 1) Handle any API-returned errors.
@@ -1816,8 +1862,11 @@ class whisp_analysis:
             if error_type == "connectivity" or "Can't connect to Whisp API" in err:
                 try:
                     init_dialog.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    QgsMessageLog.logMessage(
+                        "Initialization connectivity error: could not close dialog: " + type(exc).__name__,
+                        "WhispAnalysis", Qgis.Warning, False
+                    )
                 QMessageBox.critical(
                     self.iface.mainWindow(),
                     "Connectivity Error",
@@ -1830,8 +1879,11 @@ class whisp_analysis:
                 # after initialization succeeds with a valid key.
                 try:
                     init_dialog.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    QgsMessageLog.logMessage(
+                        "Initialization authentication error: could not close dialog: " + type(exc).__name__,
+                        "WhispAnalysis", Qgis.Warning, False
+                    )
 
                 dlg = QDialog(self.iface.mainWindow())
                 dlg.setWindowTitle("API Key")
@@ -1899,8 +1951,11 @@ class whisp_analysis:
             )
             try:
                 init_dialog.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                QgsMessageLog.logMessage(
+                    "Initialization API error: could not close dialog: " + type(exc).__name__,
+                    "WhispAnalysis", Qgis.Warning, False
+                )
             return
 
         # 2) Normal mapping of columns from the returned GeoJSON.
@@ -1910,8 +1965,11 @@ class whisp_analysis:
         except Exception:
             try:
                 init_dialog.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                QgsMessageLog.logMessage(
+                    "Unexpected initialization response: could not close dialog: " + type(exc).__name__,
+                    "WhispAnalysis", Qgis.Warning, False
+                )
             QMessageBox.critical(
                 self.iface.mainWindow(),
                 "Initialization Error",
@@ -1937,8 +1995,11 @@ class whisp_analysis:
         try:
             init_dialog.progress_bar.setValue(100)
             init_dialog.accept()
-        except Exception:
-            pass
+        except Exception as exc:
+            QgsMessageLog.logMessage(
+                "Initialization completed: could not finish progress dialog: " + type(exc).__name__,
+                "WhispAnalysis", Qgis.Warning, False
+            )
 
 
 
@@ -2389,8 +2450,11 @@ class whisp_analysis:
                 if timer:
                     try:
                         timer.stop()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        QgsMessageLog.logMessage(
+                            "Analysis cancellation: could not stop progress timer: " + type(exc).__name__,
+                            "WhispAnalysis", Qgis.Warning, False
+                        )
 
             try:
                 if getattr(self, "worker", None) is not None:
@@ -2580,8 +2644,11 @@ class whisp_analysis:
                     self.cancelled = True
                     try:
                         stop_analysis_dots()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        QgsMessageLog.logMessage(
+                            "Re-analysis cancelled: could not stop analysis dots: " + type(exc).__name__,
+                            "WhispAnalysis", Qgis.Warning, False
+                        )
                     try:
                         processing_dialog.reject()
                     except Exception:

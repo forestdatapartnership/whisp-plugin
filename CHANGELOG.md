@@ -9,6 +9,9 @@
 - Update the plugin description in metadata.
 - Update the plugin logo.
 - Fix output path resolution when a filename is entered without browsing.
+- Replace automatic installation of `requests` with a missing-dependency dialogue.
+- Log previously silent exceptions while preserving cancellation and error handling.
+- Exclude development test files from the plugin distribution ZIP.
 
 ## 2026-05-29
 ### Added
